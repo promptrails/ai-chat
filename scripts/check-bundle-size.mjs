@@ -2,8 +2,8 @@ import { stat } from "node:fs/promises";
 
 const limits = {
   "dist/widget.global.js": 190 * 1024,
-  // Consent, cart, ratings and the opt-in storefront price breakdown share this dependency-free bundle.
-  "dist/ecommerce.global.js": 94 * 1024,
+  // Keep the dependency-free embed bounded, including the opt-in TR/EN copy table.
+  "dist/ecommerce.global.js": 100 * 1024,
   "dist/styles.css": 40 * 1024,
 };
 

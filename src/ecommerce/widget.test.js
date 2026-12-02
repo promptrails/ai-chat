@@ -412,6 +412,28 @@ describe("PromptRails ecommerce widget", () => {
     expect(closeListener).toHaveBeenCalledTimes(2);
   });
 
+  it("localizes the session-rating dialog when the reply language switches", () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("locale", "tr-TR");
+    widget.setAttribute("conversation-localization", "true");
+    widget.setAttribute("session-rating-enabled", "true");
+    document.body.appendChild(widget);
+    Object.defineProperty(widget, "configured", { value: true });
+    widget.messages = [
+      { role: "user", text: "Do you ship internationally?" },
+      { role: "assistant", text: "Yes, we ship worldwide.", presentationLocale: "en-US" },
+    ];
+    widget.paintMessages();
+
+    const rating = widget.shadowRoot.querySelector(".session-rating");
+    expect(rating.querySelector("h2").textContent).toBe("How was your chat experience?");
+    expect(rating.querySelector("p").textContent).toBe("Rate from 1 to 5");
+    expect(rating.querySelector(".session-rating-skip").textContent).toBe("Skip");
+    expect(rating.querySelector(".session-rating-options").getAttribute("aria-label")).toBe(
+      "Rate from 1 to 5",
+    );
+  });
+
   it("does not ask for a session rating without a completed assistant response", () => {
     const widget = document.createElement("promptrails-shop-assistant");
     widget.setAttribute("session-rating-enabled", "true");
@@ -1319,6 +1341,9 @@ describe("PromptRails ecommerce widget", () => {
         cart ? null : "Sepette",
       );
       expect(root.querySelector(".multi-buy-promotion strong")?.textContent).toContain("1.925,25");
+      expect(root.querySelector(".multi-buy-promotion span")?.textContent).toBe(
+        display ? "2 ve üzeri sepette" : "Çoklu alım · 2 ve üzeri sepette",
+      );
       expect(
         root
           .querySelector(".cart-promotion")
@@ -1326,6 +1351,135 @@ describe("PromptRails ecommerce widget", () => {
       ).toBe(Boolean(cart));
     },
   );
+
+  it.each(["summary", "commerce"])(
+    "localizes opted-in %s replies and preserves product identity",
+    (mode) => {
+      const widget = document.createElement("promptrails-shop-assistant");
+      widget.setAttribute("conversation-localization", "true");
+      widget.setAttribute("product-price-display", "storefront");
+      widget.setAttribute("product-card-mode", mode);
+      widget.setAttribute("locale", "tr-TR");
+      document.body.appendChild(widget);
+      Object.defineProperty(widget, "configured", { value: true });
+      const product = {
+        id: "4300",
+        name: "Siyah Mia",
+        category: "Phone Bag",
+        price: 1000,
+        sellingPrice: 1000,
+        inStock: true,
+        addLabel: "Sepete Ekle",
+        sizes: ["M"],
+        colors: ["Siyah"],
+        multiBuyPromotion: { label: "2 ve üzeri %20 indirim", discountedPrice: 800 },
+      };
+      widget.messages = [
+        {
+          role: "assistant",
+          text: "Bu ürün stokta, aşağıda görebilirsin.",
+          executionId: "tr",
+          products: [product],
+        },
+        {
+          role: "assistant",
+          text: "Here is a product you can find in our store.",
+          executionId: "en",
+          products: [product],
+        },
+      ];
+      widget.paintMessages();
+
+      const [tr, en] = widget.shadowRoot.querySelectorAll(".messages .assistant");
+      expect(tr.querySelector(".recommendation-copy small").textContent).toBe("Telefon Çantası");
+      expect(tr.querySelector(".feedback").textContent).toContain("Bu öneri yardımcı oldu mu?");
+      expect(en.querySelector(".recommendation-copy small").textContent).toBe("Phone Bag");
+      expect(en.querySelector(".feedback").textContent).toContain("Was this helpful?");
+      expect(en.querySelector('[data-feedback="-1"]').getAttribute("aria-label")).toBe(
+        "Not helpful",
+      );
+      if (mode === "summary") {
+        expect(en.querySelector("[data-cart-drawer-open]").getAttribute("aria-label")).toBe(
+          "Siyah Mia Add to cart",
+        );
+        expect(en.querySelector("[data-cart-drawer-open]").dataset.cartDrawerOpen).toBe("4300");
+      } else {
+        expect(en.querySelector("[data-add]").textContent).toBe("Add to cart");
+        expect(en.querySelector("[data-add]").dataset.add).toBe("4300");
+        expect(
+          [...en.querySelectorAll(".variants label span")].map((node) => node.textContent),
+        ).toEqual(["Size", "Color", "Quantity"]);
+        expect(tr.querySelector(".variants label span").textContent).toBe("Beden");
+      }
+      expect(en.querySelector(".multi-buy-promotion span").textContent).toBe(
+        "20% off when buying 2 or more",
+      );
+      expect(widget.shadowRoot.querySelector(".composer label")?.textContent).toBe("Your message");
+      expect(widget.shadowRoot.querySelector(".composer textarea")?.placeholder).toBe(
+        "How can I help?",
+      );
+      expect(widget.shadowRoot.querySelector("footer")?.textContent).toContain(
+        "Powered by PromptRails",
+      );
+    },
+  );
+
+  it.each(["IN STOCK?", "What is my order status?"])(
+    "keeps English for %s and localizes unlabeled actions",
+    (firstQuestion) => {
+      const widget = document.createElement("promptrails-shop-assistant");
+      widget.setAttribute("locale", "tr-TR");
+      widget.setAttribute("conversation-localization", "true");
+      widget.setAttribute("allowed-action-origins", '["https://wa.me"]');
+      document.body.appendChild(widget);
+      Object.defineProperty(widget, "configured", { value: true });
+      const answer = widget.normalizeAnswer({
+        output: { message: "Yes, we ship internationally. https://wa.me/123" },
+        executionId: "test",
+      });
+      widget.messages = [
+        { role: "user", text: firstQuestion },
+        { role: "assistant", text: "OK." },
+        { role: "user", text: "When?" },
+        { role: "assistant", ...answer },
+        { role: "user", text: "OK" },
+        { role: "assistant", text: "OK." },
+      ];
+      widget.paintMessages();
+      const replies = [...widget.shadowRoot.querySelectorAll(".messages .assistant")];
+      expect(replies.map((reply) => reply.lang)).toEqual(["en-US", "en-US", "en-US"]);
+      expect(replies[1].querySelector(".message-actions a").textContent).toContain(
+        "Message on WhatsApp",
+      );
+    },
+  );
+
+  it("keeps a quantity qualifier when the storefront campaign copy is ambiguous", () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("locale", "en-US");
+    widget.setAttribute("product-price-display", "storefront");
+    document.body.appendChild(widget);
+    widget.messages = [
+      {
+        role: "assistant",
+        text: "Here is an offer.",
+        products: [
+          {
+            id: "offer",
+            name: "Bag",
+            price: 1000,
+            compareAt: 1250,
+            multiBuyPromotion: { label: "Extra 20% off", discountedPrice: 800 },
+          },
+        ],
+      },
+    ];
+    widget.paintMessages();
+    expect(widget.shadowRoot.querySelector(".multi-buy-promotion span").textContent).toBe(
+      "Multi-buy · Extra 20% off",
+    );
+    expect(widget.shadowRoot.querySelector(".price strong").textContent).toContain("1,000");
+  });
 
   it.each(["commerce", "summary"])(
     "shows a multi-buy offer separately without changing the selling price in %s cards",

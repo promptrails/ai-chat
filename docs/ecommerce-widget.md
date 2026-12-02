@@ -183,6 +183,8 @@ verified cart discount is shown, its comparison uses the current selling
 price before that discount, not a previous list price. A verified
 `multi_buy` promotion with a positive discounted price below the displayed
 price is shown on a separate, localized multi-buy line with the merchant label.
+In storefront mode, the generic multi-buy prefix is omitted only when the
+label itself explicitly states the quantity condition.
 It does not replace the main price, affect the reference price, or combine
 with a cart discount. Product
 titles link to the same sanitized product URL as the inspect action. A single
@@ -347,6 +349,11 @@ runtime is still being configured. Repeated and concurrent preparation calls sha
 one token/session request.
 
 Use `locale="en-US"` for the built-in English dictionary or pass a JSON `translations` attribute to override individual labels. Product cards support size, color, and quantity selection before emitting `promptrails:cart-add`. In the summary card mode the card's add button opens a drawer for that selection and emits `promptrails:cart-intent` (`productId`, `slug`, `name`) on the click; the drawer's `promptrails:cart-add` then carries `viaDrawer: true`, so analytics can count the click once.
+
+Set `conversation-localization="true"` to opt into Turkish/English reply
+localization for built-in labels and recognized categories. Short or ambiguous
+turns retain the previous language. Merchant names and explicit action labels
+are not rewritten.
 
 ## Tool activity
 

@@ -27,6 +27,8 @@ export interface ShopAssistantProps {
   greetingMode?: "welcome" | "message";
   placeholder?: string;
   locale?: string;
+  /** Localize reply controls and recognized categories in Turkish or English. */
+  conversationLocalization?: boolean;
   accentColor?: string;
   themeCss?: string;
   persistSession?: boolean;
@@ -79,6 +81,7 @@ const attributes = [
   ["greetingMode", "greeting-mode"],
   ["placeholder", "placeholder"],
   ["locale", "locale"],
+  ["conversationLocalization", "conversation-localization"],
   ["accentColor", "accent-color"],
   ["themeCss", "theme-css"],
   ["persistSession", "persist-session"],

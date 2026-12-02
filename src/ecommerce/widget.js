@@ -2,6 +2,12 @@
 import { createBrowserChatRuntime } from "../browser/runtime";
 import { renderChatMarkdown } from "../lib/markdown";
 import { normalizeChatUI } from "../ui/protocol";
+import {
+  hasMultiBuyCondition,
+  storefrontCategory,
+  storefrontLanguage,
+  storefrontOfferLabel,
+} from "./storefront-copy";
 
 (() => {
   if (typeof window === "undefined" || typeof customElements === "undefined") return;
@@ -130,7 +136,7 @@ import { normalizeChatUI } from "../ui/protocol";
     }
     return labels.openLink;
   };
-  const extractTextActions = (value, allowedOrigins, labels) => {
+  const extractTextActions = (value, allowedOrigins, labels, localize) => {
     let message = String(value ?? "");
     const actions = [];
     for (const match of message.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
@@ -141,7 +147,11 @@ import { normalizeChatUI } from "../ui/protocol";
       const candidate = raw.replace(/[),.;!?]+$/, "");
       const url = allowedActionUrl(candidate, allowedOrigins);
       if (!url || actions.some((action) => action.url === url)) continue;
-      actions.push({ url, label: actionLabel(url, "", labels) });
+      actions.push({
+        url,
+        label: actionLabel(url, "", labels),
+        ...(localize ? { localizeLabel: true } : {}),
+      });
       message = message.replace(raw, " ");
       if (actions.length === 3) break;
     }
@@ -519,6 +529,7 @@ import { normalizeChatUI } from "../ui/protocol";
         "accent-color",
         "currency",
         "locale",
+        "conversation-localization",
         "stylesheet-url",
         "theme-css",
         "style-nonce",
@@ -748,6 +759,7 @@ import { normalizeChatUI } from "../ui/protocol";
         accent: this.getAttribute("accent-color")?.trim() || "#121212",
         currency: this.getAttribute("currency")?.trim().toLocaleUpperCase() || "TRY",
         locale: this.getAttribute("locale")?.trim() || "tr-TR",
+        conversationLocalization: this.getAttribute("conversation-localization") === "true",
         stylesheetUrl: stylesheetUrl(this.getAttribute("stylesheet-url")),
         themeCss: this.getAttribute("theme-css") || "",
         styleNonce: this.getAttribute("style-nonce")?.trim() || "",
@@ -779,6 +791,12 @@ import { normalizeChatUI } from "../ui/protocol";
     }
 
     get labels() {
+      return this.labelsFor(
+        this.getAttribute("conversation-localization") === "true" ? this.replyLocale : undefined,
+      );
+    }
+
+    labelsFor(locale = this.config.locale) {
       const english = {
         open: "Open chat",
         close: "Minimize chat",
@@ -872,7 +890,7 @@ import { normalizeChatUI } from "../ui/protocol";
         /* invalid overrides are ignored */
       }
       return {
-        ...(this.config.locale.toLowerCase().startsWith("tr") ? turkish : english),
+        ...(locale.toLowerCase().startsWith("tr") ? turkish : english),
         ...custom,
       };
     }
@@ -1031,6 +1049,7 @@ import { normalizeChatUI } from "../ui/protocol";
           <footer part="footer"><span>✦</span> ${safe(labels.poweredBy)}${this.configured ? "" : ` · ${safe(labels.demo)}`}</footer>
         </section>`;
       this.applyThemeCss();
+      this.shellCopyLocale = undefined;
       this.paintMessages();
       if (this.cartDrawerProductId) this.renderCartDrawer();
       this.bind();
@@ -1240,6 +1259,9 @@ import { normalizeChatUI } from "../ui/protocol";
       };
       this.cartDrawerProductId = product.id;
       this.cartDrawerTrigger = trigger || null;
+      this.cartDrawerLocale = this.config.conversationLocalization
+        ? trigger?.closest(".message")?.lang || undefined
+        : undefined;
       this.renderCartDrawer();
     }
 
@@ -1249,6 +1271,7 @@ import { normalizeChatUI } from "../ui/protocol";
       if (drawer) drawer.hidden = true;
       if (backdrop) backdrop.hidden = true;
       this.cartDrawerProductId = "";
+      this.cartDrawerLocale = undefined;
       if (restoreFocus) this.cartDrawerTrigger?.focus();
       this.cartDrawerTrigger = null;
     }
@@ -1286,12 +1309,20 @@ import { normalizeChatUI } from "../ui/protocol";
       if (colors.length && !colors.includes(selected.color)) selected.color = colors[0];
       const resolved = this.resolvedVariant(product, selected);
       const canSubmit = !variants.length || Boolean(resolved?.id);
+      const labels = this.labelsFor(this.cartDrawerLocale);
+      const category = this.cartDrawerLocale
+        ? storefrontCategory(product.category, this.cartDrawerLocale)
+        : product.category;
+      if (this.cartDrawerLocale) drawer.lang = this.cartDrawerLocale;
+      else drawer.removeAttribute("lang");
+      drawer.setAttribute("aria-label", labels.chooseOptions);
+      backdrop.setAttribute("aria-label", labels.closeOptions);
       drawer.innerHTML = `<div class="cart-drawer-handle" aria-hidden="true"></div>
-        <div class="cart-drawer-header"><div><small>${safe(product.category)}</small><h3>${safe(product.name)}</h3></div><button type="button" data-cart-drawer-close aria-label="${safe(this.labels.closeOptions)}">×</button></div>
-        ${sizes.length ? `<fieldset><legend>${safe(this.labels.size)}</legend><div class="drawer-options">${sizes.map((size) => `<button type="button" data-drawer-option="size" data-option-value="${safe(size)}" aria-pressed="${size === selected.size}">${safe(size)}</button>`).join("")}</div></fieldset>` : ""}
-        ${colors.length ? `<fieldset><legend>${safe(this.labels.color)}</legend><div class="drawer-options drawer-colors">${colors.map((color) => `<button type="button" data-drawer-option="color" data-option-value="${safe(color)}" aria-pressed="${color === selected.color}"><i style="--swatch:${colorSwatch(color)}"></i>${safe(color)}</button>`).join("")}</div></fieldset>` : ""}
-        ${this.config.showQuantity ? `<label class="drawer-quantity"><span>${safe(this.labels.quantity)}</span><select data-drawer-quantity><option${selected.quantity === 1 ? " selected" : ""}>1</option><option${selected.quantity === 2 ? " selected" : ""}>2</option><option${selected.quantity === 3 ? " selected" : ""}>3</option></select></label>` : ""}
-        <button type="button" class="drawer-add" data-add="${safe(product.id)}"${canSubmit ? "" : " disabled"}>${safe(canSubmit ? this.labels.add : this.labels.chooseSize)}</button>`;
+        <div class="cart-drawer-header"><div><small>${safe(category)}</small><h3>${safe(product.name)}</h3></div><button type="button" data-cart-drawer-close aria-label="${safe(labels.closeOptions)}">×</button></div>
+        ${sizes.length ? `<fieldset><legend>${safe(labels.size)}</legend><div class="drawer-options">${sizes.map((size) => `<button type="button" data-drawer-option="size" data-option-value="${safe(size)}" aria-pressed="${size === selected.size}">${safe(size)}</button>`).join("")}</div></fieldset>` : ""}
+        ${colors.length ? `<fieldset><legend>${safe(labels.color)}</legend><div class="drawer-options drawer-colors">${colors.map((color) => `<button type="button" data-drawer-option="color" data-option-value="${safe(color)}" aria-pressed="${color === selected.color}"><i style="--swatch:${colorSwatch(color)}"></i>${safe(color)}</button>`).join("")}</div></fieldset>` : ""}
+        ${this.config.showQuantity ? `<label class="drawer-quantity"><span>${safe(labels.quantity)}</span><select data-drawer-quantity><option${selected.quantity === 1 ? " selected" : ""}>1</option><option${selected.quantity === 2 ? " selected" : ""}>2</option><option${selected.quantity === 3 ? " selected" : ""}>3</option></select></label>` : ""}
+        <button type="button" class="drawer-add" data-add="${safe(product.id)}"${canSubmit ? "" : " disabled"}>${safe(canSubmit ? labels.add : labels.chooseSize)}</button>`;
       drawer.hidden = false;
       backdrop.hidden = false;
       this.bindCartDrawer();
@@ -1333,6 +1364,7 @@ import { normalizeChatUI } from "../ui/protocol";
         return;
       const selected = this.selectedVariants?.[product.id] || {};
       const variant = this.resolvedVariant(product, selected);
+      const labels = this.cartButtonLabels(button);
       // Clamp the cached pick to an option this product actually offers. A pinned
       // product (its size list collapsed to the one selected variant) must not
       // emit a stale size left in the cache by an earlier render of the same id;
@@ -1344,8 +1376,8 @@ import { normalizeChatUI } from "../ui/protocol";
         ? selected.color
         : product.selectedColor || product.colors?.[0];
       button.disabled = true;
-      button.dataset.idleLabel = button.textContent || this.labels.add;
-      button.textContent = this.labels.adding;
+      button.dataset.idleLabel = button.textContent || labels.add;
+      button.textContent = labels.adding;
       this.emit("promptrails:cart-add", {
         productId: product.id,
         variantId: variant?.id || (!product.variants?.length ? product.variantId : undefined),
@@ -1789,6 +1821,7 @@ import { normalizeChatUI } from "../ui/protocol";
         // Swallow: the request path below surfaces the real failure as an error
         // bubble with retry. Rethrowing here would drop the message silently.
       }
+      const precedingLocale = this.replyLocale ?? this.config.locale;
       this.messages.push({ role: "user", text: content });
       this.busy = true;
       this.activeTools.clear();
@@ -1807,6 +1840,12 @@ import { normalizeChatUI } from "../ui/protocol";
               this.paintMessages();
             })
           : await this.localAnswer(content);
+        if (this.config.conversationLocalization) {
+          result.presentationLocale = storefrontLanguage(
+            result.text,
+            storefrontLanguage(content, precedingLocale),
+          );
+        }
         if (draft) Object.assign(draft, result);
         else this.messages.push({ role: "assistant", ...result });
       } catch (error) {
@@ -1960,6 +1999,7 @@ import { normalizeChatUI } from "../ui/protocol";
         value.message ?? value.mesaj ?? value.answer ?? "Seçkiden birkaç alternatif hazırladım.",
         this.config.allowedActionOrigins,
         this.labels,
+        this.config.conversationLocalization,
       );
       const standaloneActions = actions
         .filter((action) => !action.resourceId && action.kind === "resource.open")
@@ -1968,7 +2008,14 @@ import { normalizeChatUI } from "../ui/protocol";
             action.payload?.url ?? action.payload?.href,
             this.config.allowedActionOrigins,
           );
-          return url ? { url, label: actionLabel(url, action.label, this.labels) } : null;
+          if (!url) return null;
+          return {
+            url,
+            label: actionLabel(url, action.label, this.labels),
+            ...(this.config.conversationLocalization && !boundedText(action.label, 80)
+              ? { localizeLabel: true }
+              : {}),
+          };
         })
         .filter(Boolean);
       const messageActions = [...standaloneActions, ...messageWithActions.actions]
@@ -2148,13 +2195,20 @@ import { normalizeChatUI } from "../ui/protocol";
       elapsed.textContent = `${Math.max(0, Math.floor((Date.now() - this.activityStartedAt) / 1_000))} sn`;
     }
 
+    cartButtonLabels(button) {
+      const locale = this.config.conversationLocalization
+        ? button.closest(".cart-drawer, .message")?.lang
+        : "";
+      return locale ? this.labelsFor(locale) : this.labels;
+    }
+
     cartConfirmed(event) {
       const id = event.detail?.productId;
       window.clearTimeout(this.cartTimers.get(id));
       this.cartTimers.delete(id);
       const button = this.root.querySelector(`[data-add="${CSS.escape(String(id))}"]`);
       if (button) {
-        button.textContent = this.labels.added;
+        button.textContent = this.cartButtonLabels(button).added;
         button.disabled = false;
       }
     }
@@ -2165,7 +2219,7 @@ import { normalizeChatUI } from "../ui/protocol";
       this.cartTimers.delete(id);
       const button = this.root.querySelector(`[data-add="${CSS.escape(String(id))}"]`);
       if (button) {
-        button.textContent = button.dataset.idleLabel || this.labels.cartFailed;
+        button.textContent = button.dataset.idleLabel || this.cartButtonLabels(button).cartFailed;
         button.disabled = false;
       }
     }
@@ -2192,16 +2246,65 @@ import { normalizeChatUI } from "../ui/protocol";
       this.root
         .querySelector(".conversation")
         ?.classList.toggle("has-messages", this.messages.length > 0);
+      let lastLocale;
       target.innerHTML = this.messages
-        .map((message, index) =>
-          message.role === "user"
-            ? `<article class="message user"><p>${safe(message.text)}</p></article>`
-            : `<article class="message assistant" part="message assistant-message"><span class="mini-avatar">${safe(this.config.assistantMark)}</span><div><div class="markdown">${renderChatMarkdown(message.text)}</div>${this.actionMarkup(message.actions)}${this.productMarkup(message.products)}${this.statusMarkup(message.statusCards)}${this.quickMarkup(message.quickReplies)}${this.feedbackMarkup(message, index)}</div></article>`,
-        )
+        .map((message, index) => {
+          if (message.role === "user")
+            return `<article class="message user"><p>${safe(message.text)}</p></article>`;
+          const locale = this.messageLocale(message, index, lastLocale);
+          if (locale) lastLocale = locale;
+          return `<article class="message assistant" part="message assistant-message"${locale ? ` lang="${safe(locale)}"` : ""}><span class="mini-avatar">${safe(this.config.assistantMark)}</span><div><div class="markdown">${renderChatMarkdown(message.text)}</div>${this.actionMarkup(message.actions, locale)}${this.productMarkup(message.products, locale)}${this.statusMarkup(message.statusCards, locale)}${this.quickMarkup(message.quickReplies)}${this.feedbackMarkup(message, index, locale)}</div></article>`;
+        })
         .join("");
+      this.syncReplyLocale(lastLocale);
       this.bind();
       this.scroll(this.messages.at(-1)?.role === "assistant" ? "message" : "bottom");
       this.announceRecommendations();
+    }
+
+    syncReplyLocale(locale) {
+      if (this.getAttribute("conversation-localization") !== "true") return;
+      this.replyLocale = locale ?? this.config.locale;
+      if (this.shellCopyLocale === this.replyLocale) return;
+      this.shellCopyLocale = this.replyLocale;
+      const labels = this.labels;
+      const select = (selector) => this.root.querySelector(selector);
+      // Preserve the dot and footer mark, and keep the fixed-language shell markup unchanged.
+      const online = select(".panel header small")?.lastChild;
+      if (online) online.nodeValue = ` ${labels.online}`;
+      const footer = select(".panel > footer")?.lastChild;
+      if (footer)
+        footer.nodeValue = ` ${labels.poweredBy}${this.configured ? "" : ` · ${labels.demo}`}`;
+      for (const [selector, copy] of [
+        [".offline", labels.offline],
+        [".composer label", labels.message],
+        // The session-rating dialog is rendered once by renderShell and only
+        // revealed later, so its copy must follow the reply language too.
+        [".session-rating h2", labels.ratingTitle],
+        [".session-rating p", labels.ratingHint],
+        [".session-rating-skip", labels.ratingSkip],
+      ]) {
+        const node = select(selector);
+        if (node) node.textContent = copy;
+      }
+      select(".session-rating-options")?.setAttribute("aria-label", labels.ratingHint);
+      for (const [selector, copy] of [
+        [".launcher", labels.open],
+        [".new-chat", labels.newChat],
+        [".close", labels.close],
+        [".composer button", labels.send],
+      ]) {
+        select(selector)?.setAttribute("aria-label", copy);
+      }
+      select(".new-chat")?.setAttribute("title", labels.newChat);
+      const placeholder = this.config.placeholder;
+      const generic = /^(?:Nasıl yardımcı olabilirim\?|Nasıl bir parça arıyorsunuz\?)$/i.test(
+        placeholder,
+      );
+      select(".composer textarea")?.setAttribute(
+        "placeholder",
+        generic && this.replyLocale.startsWith("en") ? "How can I help?" : placeholder,
+      );
     }
 
     // Fire promptrails:product-recommended once per product the assistant has
@@ -2222,9 +2325,34 @@ import { normalizeChatUI } from "../ui/protocol";
       }
     }
 
-    productMarkup(products = []) {
+    messageLocale(message, index, previousLocale) {
+      if (this.getAttribute("conversation-localization") !== "true") return undefined;
+      if (message.presentationLocale === "tr-TR" || message.presentationLocale === "en-US") {
+        return message.presentationLocale;
+      }
+      const previous = this.messages[index - 1];
+      const fallback = storefrontLanguage(
+        previous?.role === "user" ? previous.text : "",
+        previousLocale ?? this.config.locale,
+      );
+      return storefrontLanguage(message.text, fallback);
+    }
+
+    productMarkup(products = [], messageLocale) {
       if (!products.length) return "";
-      const { locale, currency, productPriceDisplay, productCardMode } = this.config;
+      const { currency, productPriceDisplay, productCardMode } = this.config;
+      const locale = messageLocale || this.config.locale;
+      const labels = this.labelsFor(locale);
+      const categoryLabel = (value) =>
+        messageLocale ? storefrontCategory(value, messageLocale) : value;
+      const viewLabel = (product) => (!messageLocale && product.viewLabel) || labels.view;
+      const addLabel = (product) => (!messageLocale && product.addLabel) || labels.add;
+      const offerLabel = (label) => {
+        const visible = storefrontOfferLabel(label, messageLocale);
+        return productPriceDisplay && hasMultiBuyCondition(visible)
+          ? visible
+          : `${labels.multiBuy} · ${visible}`;
+      };
       const exactTRY = productPriceDisplay && currency === "TRY" && /^tr(?:-|$)/i.test(locale);
       const money = new Intl.NumberFormat(
         locale,
@@ -2251,7 +2379,7 @@ import { normalizeChatUI } from "../ui/protocol";
         const price = breakdown?.price ?? product.price;
         const compareAt = breakdown?.compareAt ?? product.compareAt;
         const label = breakdown ? "" : product.promotionLabel;
-        return `${label ? `<span class="promotion-label">${safe(label)}</span>` : ""}<div class="price${productPriceDisplay ? " price-storefront" : ""}">${compareAt > price ? `<del>${formatMoney(Number(compareAt) || 0)}</del>` : ""}<strong>${formatMoney(Number(price) || 0)}</strong></div>${breakdown ? `<div class="cart-promotion" part="cart-promotion"><span>${safe(breakdown.label)}</span> <strong>${formatMoney(breakdown.discountedPrice)}</strong></div>` : ""}`;
+        return `${label ? `<span class="promotion-label">${safe(storefrontOfferLabel(label, messageLocale))}</span>` : ""}<div class="price${productPriceDisplay ? " price-storefront" : ""}">${compareAt > price ? `<del>${formatMoney(Number(compareAt) || 0)}</del>` : ""}<strong>${formatMoney(Number(price) || 0)}</strong></div>${breakdown ? `<div class="cart-promotion" part="cart-promotion"><span>${safe(storefrontOfferLabel(breakdown.label, messageLocale))}</span> <strong>${formatMoney(breakdown.discountedPrice)}</strong></div>` : ""}`;
       };
       const summary = productCardMode === "summary";
       const cards = `<div class="recommendations-list${summary ? " is-summary" : ""}">${products
@@ -2262,16 +2390,16 @@ import { normalizeChatUI } from "../ui/protocol";
         ${
           product.canView === false
             ? `<div class="recommendation-image" role="img" aria-label="${safe(product.name)}" style="background-image:url('${safe(mediaUrl(product.imageUrl))}');background-position:${slotPosition[product.imageSlot] || "center"};background-size:${Number.isInteger(product.imageSlot) ? "400% 200%" : "cover"}"></div>`
-            : `<button type="button" class="recommendation-image product-image-link" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}" aria-label="${safe(`${product.name} ${product.viewLabel || this.labels.view}`)}" style="background-image:url('${safe(mediaUrl(product.imageUrl))}');background-position:${slotPosition[product.imageSlot] || "center"};background-size:${Number.isInteger(product.imageSlot) ? "400% 200%" : "cover"}"></button>`
+            : `<button type="button" class="recommendation-image product-image-link" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}" aria-label="${safe(`${product.name} ${viewLabel(product)}`)}" style="background-image:url('${safe(mediaUrl(product.imageUrl))}');background-position:${slotPosition[product.imageSlot] || "center"};background-size:${Number.isInteger(product.imageSlot) ? "400% 200%" : "cover"}"></button>`
         }
-        ${summary && product.canAdd !== false && product.inStock !== false ? `<button type="button" class="product-add-trigger" data-cart-drawer-open="${safe(product.id)}" aria-label="${safe(`${product.name} ${product.addLabel || this.labels.add}`)}">＋</button>` : ""}
-        <div class="recommendation-copy"><small>${safe(product.category)}</small><h3>${product.canView === false ? safe(product.name) : `<button type="button" class="product-title" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(product.name)}</button>`}</h3>${priceMarkup(product)}${product.multiBuyPromotion ? `<div class="multi-buy-promotion" part="multi-buy-promotion"><span>${safe(this.labels.multiBuy)} · ${safe(product.multiBuyPromotion.label)}</span> <strong>${offerMoney ? offerMoney.format(product.multiBuyPromotion.discountedPrice) : formatMoney(product.multiBuyPromotion.discountedPrice)}</strong></div>` : ""}<p>${safe(product.reason)}</p></div>
+        ${summary && product.canAdd !== false && product.inStock !== false ? `<button type="button" class="product-add-trigger" data-cart-drawer-open="${safe(product.id)}" aria-label="${safe(`${product.name} ${addLabel(product)}`)}">＋</button>` : ""}
+        <div class="recommendation-copy"><small>${safe(categoryLabel(product.category))}</small><h3>${product.canView === false ? safe(product.name) : `<button type="button" class="product-title" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(product.name)}</button>`}</h3>${priceMarkup(product)}${product.multiBuyPromotion ? `<div class="multi-buy-promotion${productPriceDisplay ? " storefront-offer" : ""}" part="multi-buy-promotion"><span>${safe(offerLabel(product.multiBuyPromotion.label))}</span> <strong>${offerMoney ? offerMoney.format(product.multiBuyPromotion.discountedPrice) : formatMoney(product.multiBuyPromotion.discountedPrice)}</strong></div>` : ""}<p>${safe(product.reason)}</p></div>
         ${
           !summary && (product.sizes?.length || product.colors?.length)
             ? `<div class="variants">
-          ${product.sizes?.length === 1 ? `<label><span>${safe(this.labels.size)}</span><output class="variant-locked">${safe(product.sizes[0])}</output></label>` : product.sizes?.length ? `<label><span>${safe(this.labels.size)}</span><select data-variant="size" data-product-id="${safe(product.id)}">${product.sizes.map((size) => `<option value="${safe(size)}"${size === product.selectedSize ? " selected" : ""}>${safe(size)}</option>`).join("")}</select></label>` : ""}
-          ${product.colors?.length === 1 ? `<label><span>${safe(this.labels.color)}</span><output class="variant-locked">${safe(product.colors[0])}</output></label>` : product.colors?.length ? (this.config.colorPicker === "swatches" ? `<label class="color-picker"><span>${safe(this.labels.color)} · <output class="swatch-value">${safe(product.selectedColor || product.colors[0])}</output></span><span class="color-swatches" role="group" aria-label="${safe(this.labels.color)}">${product.colors.map((color) => `<button type="button" data-color-value="${safe(color)}" data-product-id="${safe(product.id)}" aria-label="${safe(color)}" aria-pressed="${color === (product.selectedColor || product.colors[0])}" style="--swatch:${colorSwatch(color)}"></button>`).join("")}</span></label>` : `<label><span>${safe(this.labels.color)}</span><select data-variant="color" data-product-id="${safe(product.id)}">${product.colors.map((color) => `<option value="${safe(color)}"${color === product.selectedColor ? " selected" : ""}>${safe(color)}</option>`).join("")}</select></label>`) : ""}
-          ${this.config.showQuantity ? `<label><span>${safe(this.labels.quantity)}</span><select data-variant="quantity" data-product-id="${safe(product.id)}"><option>1</option><option>2</option><option>3</option></select></label>` : ""}
+          ${product.sizes?.length === 1 ? `<label><span>${safe(labels.size)}</span><output class="variant-locked">${safe(product.sizes[0])}</output></label>` : product.sizes?.length ? `<label><span>${safe(labels.size)}</span><select data-variant="size" data-product-id="${safe(product.id)}">${product.sizes.map((size) => `<option value="${safe(size)}"${size === product.selectedSize ? " selected" : ""}>${safe(size)}</option>`).join("")}</select></label>` : ""}
+          ${product.colors?.length === 1 ? `<label><span>${safe(labels.color)}</span><output class="variant-locked">${safe(product.colors[0])}</output></label>` : product.colors?.length ? (this.config.colorPicker === "swatches" ? `<label class="color-picker"><span>${safe(labels.color)} · <output class="swatch-value">${safe(product.selectedColor || product.colors[0])}</output></span><span class="color-swatches" role="group" aria-label="${safe(labels.color)}">${product.colors.map((color) => `<button type="button" data-color-value="${safe(color)}" data-product-id="${safe(product.id)}" aria-label="${safe(color)}" aria-pressed="${color === (product.selectedColor || product.colors[0])}" style="--swatch:${colorSwatch(color)}"></button>`).join("")}</span></label>` : `<label><span>${safe(labels.color)}</span><select data-variant="color" data-product-id="${safe(product.id)}">${product.colors.map((color) => `<option value="${safe(color)}"${color === product.selectedColor ? " selected" : ""}>${safe(color)}</option>`).join("")}</select></label>`) : ""}
+          ${this.config.showQuantity ? `<label><span>${safe(labels.quantity)}</span><select data-variant="quantity" data-product-id="${safe(product.id)}"><option>1</option><option>2</option><option>3</option></select></label>` : ""}
         </div>`
             : ""
         }
@@ -2279,26 +2407,30 @@ import { normalizeChatUI } from "../ui/protocol";
           summary
             ? ""
             : `<div class="recommendation-actions">
-          ${product.canView === false ? "" : `<button type="button" class="view" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(product.viewLabel || this.labels.view)}</button>`}
-          ${product.canAdd === false || product.inStock === false ? "" : `<button type="button" class="add" data-add="${safe(product.id)}">${safe(product.addLabel || this.labels.add)}</button>`}
+          ${product.canView === false ? "" : `<button type="button" class="view" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(viewLabel(product))}</button>`}
+          ${product.canAdd === false || product.inStock === false ? "" : `<button type="button" class="add" data-add="${safe(product.id)}">${safe(addLabel(product))}</button>`}
         </div>`
         }
       </article>`,
         )
         .join("")}</div>`;
       if (!summary || products.length < 2) return cards;
-      return `<div class="recommendations-carousel">${cards}<div class="recommendation-nav" role="group" aria-label="${safe(this.labels.products)}"><button type="button" data-carousel-step="-1" aria-label="${safe(this.labels.previousProducts)}">←</button><button type="button" data-carousel-step="1" aria-label="${safe(this.labels.nextProducts)}">→</button></div></div>`;
+      return `<div class="recommendations-carousel">${cards}<div class="recommendation-nav" role="group" aria-label="${safe(labels.products)}"><button type="button" data-carousel-step="-1" aria-label="${safe(labels.previousProducts)}">←</button><button type="button" data-carousel-step="1" aria-label="${safe(labels.nextProducts)}">→</button></div></div>`;
     }
 
-    statusMarkup(cards = []) {
-      return cards.length
-        ? `<div class="status-cards">${cards.map((card) => `<article class="status-card" part="card status-card"><small>${safe(card.kind === "order_tracking" ? this.labels.shipping : this.labels.order)}</small><h3>${safe(card.title || card.order_number || card.id)}</h3><p>${safe(card.message || card.status || "")}</p>${card.tracking_code ? `<strong>${safe(card.tracking_code)}</strong>` : ""}${card.estimated_delivery ? `<time>${safe(card.estimated_delivery)}</time>` : ""}</article>`).join("")}</div>`
-        : "";
+    statusMarkup(cards = [], locale) {
+      if (!cards.length) return "";
+      const labels = this.labelsFor(locale);
+      return `<div class="status-cards">${cards.map((card) => `<article class="status-card" part="card status-card"><small>${safe(card.kind === "order_tracking" ? labels.shipping : labels.order)}</small><h3>${safe(card.title || card.order_number || card.id)}</h3><p>${safe(card.message || card.status || "")}</p>${card.tracking_code ? `<strong>${safe(card.tracking_code)}</strong>` : ""}${card.estimated_delivery ? `<time>${safe(card.estimated_delivery)}</time>` : ""}</article>`).join("")}</div>`;
     }
 
-    actionMarkup(actions = []) {
+    actionMarkup(actions = [], locale) {
+      const label = (action) =>
+        locale && action.localizeLabel
+          ? actionLabel(action.url, "", this.labelsFor(locale))
+          : action.label;
       return actions.length
-        ? `<div class="message-actions">${actions.map((action) => `<a part="action standalone-action" href="${safe(action.url)}" target="_blank" rel="noopener noreferrer" data-action-url="${safe(action.url)}">${safe(action.label)} <span aria-hidden="true">↗</span></a>`).join("")}</div>`
+        ? `<div class="message-actions">${actions.map((action) => `<a part="action standalone-action" href="${safe(action.url)}" target="_blank" rel="noopener noreferrer" data-action-url="${safe(action.url)}">${safe(label(action))} <span aria-hidden="true">↗</span></a>`).join("")}</div>`
         : "";
     }
 
@@ -2316,12 +2448,13 @@ import { normalizeChatUI } from "../ui/protocol";
         : "";
     }
 
-    feedbackMarkup(message, index) {
+    feedbackMarkup(message, index, locale) {
       if (!message.executionId || !this.configured) return "";
-      return `<div class="feedback" aria-label="${safe(this.labels.feedback)}">
-        <span>${safe(this.labels.feedback)}</span>
-        <button type="button" data-feedback="1" data-message-index="${index}" aria-label="${safe(this.labels.helpful)}" aria-pressed="${message.feedback === 1}">${THUMB_UP_ICON}</button>
-        <button type="button" data-feedback="-1" data-message-index="${index}" aria-label="${safe(this.labels.notHelpful)}" aria-pressed="${message.feedback === -1}">${THUMB_DOWN_ICON}</button>
+      const labels = this.labelsFor(locale);
+      return `<div class="feedback" aria-label="${safe(labels.feedback)}">
+        <span>${safe(labels.feedback)}</span>
+        <button type="button" data-feedback="1" data-message-index="${index}" aria-label="${safe(labels.helpful)}" aria-pressed="${message.feedback === 1}">${THUMB_UP_ICON}</button>
+        <button type="button" data-feedback="-1" data-message-index="${index}" aria-label="${safe(labels.notHelpful)}" aria-pressed="${message.feedback === -1}">${THUMB_DOWN_ICON}</button>
       </div>`;
     }
 
@@ -2409,6 +2542,7 @@ import { normalizeChatUI } from "../ui/protocol";
         .promotion-label { display: block; margin: 4px 0 2px; color: var(--pt-chat-muted, #68655f); font-size: 9px; font-weight: 600; line-height: 1.25; }
         .cart-promotion { margin-top: 4px; color: var(--pt-chat-cart-promotion-color, #9b2828); font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
         .cart-promotion strong { white-space: nowrap; }
+        .multi-buy-promotion.storefront-offer { color: var(--pt-chat-cart-promotion-color, #9b2828); }
         .multi-buy-promotion { margin-top: 4px; color: var(--pt-chat-muted, #68655f); font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
         .multi-buy-promotion strong { white-space: nowrap; }
         .recommendation-copy > p {
