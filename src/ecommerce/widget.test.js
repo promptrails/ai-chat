@@ -1319,6 +1319,9 @@ describe("PromptRails ecommerce widget", () => {
         cart ? null : "Sepette",
       );
       expect(root.querySelector(".multi-buy-promotion strong")?.textContent).toContain("1.925,25");
+      expect(root.querySelector(".multi-buy-promotion span")?.textContent).toBe(
+        display ? "2 ve üzeri sepette" : "Çoklu alım · 2 ve üzeri sepette",
+      );
       expect(
         root
           .querySelector(".cart-promotion")
@@ -1326,6 +1329,55 @@ describe("PromptRails ecommerce widget", () => {
       ).toBe(Boolean(cart));
     },
   );
+
+  it("localizes each opted-in reply and keeps the verified product name and id", () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("conversation-localization", "true");
+    widget.setAttribute("product-price-display", "storefront");
+    widget.setAttribute("product-card-mode", "summary");
+    widget.setAttribute("locale", "tr-TR");
+    document.body.appendChild(widget);
+    Object.defineProperty(widget, "configured", { value: true });
+    const product = {
+      id: "4300",
+      name: "Siyah Mia",
+      category: "Phone Bag",
+      price: 1000,
+      sellingPrice: 1000,
+      inStock: true,
+      addLabel: "Sepete Ekle",
+      multiBuyPromotion: { label: "2 ve üzeri %20 indirim", discountedPrice: 800 },
+    };
+    widget.messages = [
+      {
+        role: "assistant",
+        text: "Bu ürün stokta, aşağıda görebilirsin.",
+        executionId: "tr",
+        products: [product],
+      },
+      {
+        role: "assistant",
+        text: "Here is a product you can find in our store.",
+        executionId: "en",
+        products: [product],
+      },
+    ];
+    widget.paintMessages();
+
+    const [tr, en] = widget.shadowRoot.querySelectorAll(".messages .assistant");
+    expect(tr.querySelector(".recommendation-copy small").textContent).toBe("Telefon Çantası");
+    expect(tr.querySelector(".feedback").textContent).toContain("Bu öneri yardımcı oldu mu?");
+    expect(en.querySelector(".recommendation-copy small").textContent).toBe("Phone Bag");
+    expect(en.querySelector(".feedback").textContent).toContain("Was this helpful?");
+    expect(en.querySelector('[data-feedback="-1"]').getAttribute("aria-label")).toBe("Not helpful");
+    expect(en.querySelector("[data-cart-drawer-open]").getAttribute("aria-label")).toBe(
+      "Siyah Mia Add to cart",
+    );
+    expect(en.querySelector("[data-cart-drawer-open]").dataset.cartDrawerOpen).toBe("4300");
+    expect(en.querySelector(".multi-buy-promotion span").textContent).toBe(
+      "20% off when buying 2 or more",
+    );
+  });
 
   it.each(["commerce", "summary"])(
     "shows a multi-buy offer separately without changing the selling price in %s cards",
