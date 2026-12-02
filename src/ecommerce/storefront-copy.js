@@ -1,12 +1,12 @@
 // Presentation-only TR/EN copy. Keep merchant/custom labels, product names,
 // identifiers, URLs, and variant values out of translation.
 const trWords = new Set(
-  "bir bu ve için ile olan stokta ürün ürünler renk beden benzer nasıl var yok istiyorum göster öner ceket ürünleri aşağıda arasından hangi mi mı değil kontrol edebilirsin".split(
+  "bir bu ve için ile olan stokta ürün ürünler renk beden benzer nasıl var yok istiyorum göster öner ceket ürünleri aşağıda arasından hangi mi mı değil kontrol edebilirsin sipariş durum iade teslimat kargo yurt dışı ederiz evet".split(
     " ",
   ),
 );
 const enWords = new Set(
-  "a the and for with are in you your is here can i show find would like looking please which these available product products stock color size under similar jacket check below".split(
+  "a the and for with are in you your is here can i show find would like looking please which these available product products stock color size under similar jacket check below what my where order status yes we ship shipping internationally international delivery return returns".split(
     " ",
   ),
 );
@@ -20,7 +20,7 @@ export function storefrontLanguage(text, fallback) {
   let en = 0;
   for (const word of new Set(words)) {
     if (trWords.has(word)) tr += 1;
-    if (enWords.has(word === "ı" ? "i" : word)) en += 1;
+    if (enWords.has(word.replaceAll("ı", "i"))) en += 1;
   }
   if (tr > en && tr >= 2) return "tr-TR";
   if (en > tr && en >= 2) return "en-US";
@@ -78,6 +78,12 @@ export function storefrontCategory(value, locale) {
   // An unrecognized merchant category is optional; omit it instead of
   // inventing a translation or mixing languages in the card.
   return categoryLabels.get(foldCategory(value))?.[locale?.startsWith("tr") ? "tr" : "en"] ?? "";
+}
+
+export function hasMultiBuyCondition(label) {
+  return /(?:\b(?:multi[- ]buy|second item|multiple items)\b|\b(?:buy|buying) \d+ or more\b|(?:^|\s)\d{1,2} ve üzeri(?:\s+(?:ürün|alışveriş|sepette|%))|(?:^|\s)\d+\.\s*ürün)/iu.test(
+    label,
+  );
 }
 
 export function storefrontOfferLabel(label, locale) {

@@ -2,7 +2,12 @@
 import { createBrowserChatRuntime } from "../browser/runtime";
 import { renderChatMarkdown } from "../lib/markdown";
 import { normalizeChatUI } from "../ui/protocol";
-import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./storefront-copy";
+import {
+  hasMultiBuyCondition,
+  storefrontCategory,
+  storefrontLanguage,
+  storefrontOfferLabel,
+} from "./storefront-copy";
 
 (() => {
   if (typeof window === "undefined" || typeof customElements === "undefined") return;
@@ -131,7 +136,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
     }
     return labels.openLink;
   };
-  const extractTextActions = (value, allowedOrigins, labels) => {
+  const extractTextActions = (value, allowedOrigins, labels, localize) => {
     let message = String(value ?? "");
     const actions = [];
     for (const match of message.matchAll(/https?:\/\/[^\s<>"']+/gi)) {
@@ -142,7 +147,11 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       const candidate = raw.replace(/[),.;!?]+$/, "");
       const url = allowedActionUrl(candidate, allowedOrigins);
       if (!url || actions.some((action) => action.url === url)) continue;
-      actions.push({ url, label: actionLabel(url, "", labels) });
+      actions.push({
+        url,
+        label: actionLabel(url, "", labels),
+        ...(localize ? { localizeLabel: true } : {}),
+      });
       message = message.replace(raw, " ");
       if (actions.length === 3) break;
     }
@@ -1355,6 +1364,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         return;
       const selected = this.selectedVariants?.[product.id] || {};
       const variant = this.resolvedVariant(product, selected);
+      const labels = this.cartButtonLabels(button);
       // Clamp the cached pick to an option this product actually offers. A pinned
       // product (its size list collapsed to the one selected variant) must not
       // emit a stale size left in the cache by an earlier render of the same id;
@@ -1366,8 +1376,8 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         ? selected.color
         : product.selectedColor || product.colors?.[0];
       button.disabled = true;
-      button.dataset.idleLabel = button.textContent || this.labels.add;
-      button.textContent = this.labels.adding;
+      button.dataset.idleLabel = button.textContent || labels.add;
+      button.textContent = labels.adding;
       this.emit("promptrails:cart-add", {
         productId: product.id,
         variantId: variant?.id || (!product.variants?.length ? product.variantId : undefined),
@@ -1811,6 +1821,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         // Swallow: the request path below surfaces the real failure as an error
         // bubble with retry. Rethrowing here would drop the message silently.
       }
+      const precedingLocale = this.replyLocale ?? this.config.locale;
       this.messages.push({ role: "user", text: content });
       this.busy = true;
       this.activeTools.clear();
@@ -1832,7 +1843,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         if (this.config.conversationLocalization) {
           result.presentationLocale = storefrontLanguage(
             result.text,
-            storefrontLanguage(content, this.config.locale),
+            storefrontLanguage(content, precedingLocale),
           );
         }
         if (draft) Object.assign(draft, result);
@@ -1988,6 +1999,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         value.message ?? value.mesaj ?? value.answer ?? "Seçkiden birkaç alternatif hazırladım.",
         this.config.allowedActionOrigins,
         this.labels,
+        this.config.conversationLocalization,
       );
       const standaloneActions = actions
         .filter((action) => !action.resourceId && action.kind === "resource.open")
@@ -1996,7 +2008,14 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
             action.payload?.url ?? action.payload?.href,
             this.config.allowedActionOrigins,
           );
-          return url ? { url, label: actionLabel(url, action.label, this.labels) } : null;
+          if (!url) return null;
+          return {
+            url,
+            label: actionLabel(url, action.label, this.labels),
+            ...(this.config.conversationLocalization && !boundedText(action.label, 80)
+              ? { localizeLabel: true }
+              : {}),
+          };
         })
         .filter(Boolean);
       const messageActions = [...standaloneActions, ...messageWithActions.actions]
@@ -2176,13 +2195,20 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       elapsed.textContent = `${Math.max(0, Math.floor((Date.now() - this.activityStartedAt) / 1_000))} sn`;
     }
 
+    cartButtonLabels(button) {
+      const locale = this.config.conversationLocalization
+        ? button.closest(".cart-drawer, .message")?.lang
+        : "";
+      return locale ? this.labelsFor(locale) : this.labels;
+    }
+
     cartConfirmed(event) {
       const id = event.detail?.productId;
       window.clearTimeout(this.cartTimers.get(id));
       this.cartTimers.delete(id);
       const button = this.root.querySelector(`[data-add="${CSS.escape(String(id))}"]`);
       if (button) {
-        button.textContent = this.labels.added;
+        button.textContent = this.cartButtonLabels(button).added;
         button.disabled = false;
       }
     }
@@ -2193,7 +2219,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       this.cartTimers.delete(id);
       const button = this.root.querySelector(`[data-add="${CSS.escape(String(id))}"]`);
       if (button) {
-        button.textContent = button.dataset.idleLabel || this.labels.cartFailed;
+        button.textContent = button.dataset.idleLabel || this.cartButtonLabels(button).cartFailed;
         button.disabled = false;
       }
     }
@@ -2225,9 +2251,9 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         .map((message, index) => {
           if (message.role === "user")
             return `<article class="message user"><p>${safe(message.text)}</p></article>`;
-          const locale = this.messageLocale(message, index);
+          const locale = this.messageLocale(message, index, lastLocale);
           if (locale) lastLocale = locale;
-          return `<article class="message assistant" part="message assistant-message"${locale ? ` lang="${safe(locale)}"` : ""}><span class="mini-avatar">${safe(this.config.assistantMark)}</span><div><div class="markdown">${renderChatMarkdown(message.text)}</div>${this.actionMarkup(message.actions)}${this.productMarkup(message.products, locale)}${this.statusMarkup(message.statusCards, locale)}${this.quickMarkup(message.quickReplies)}${this.feedbackMarkup(message, index, locale)}</div></article>`;
+          return `<article class="message assistant" part="message assistant-message"${locale ? ` lang="${safe(locale)}"` : ""}><span class="mini-avatar">${safe(this.config.assistantMark)}</span><div><div class="markdown">${renderChatMarkdown(message.text)}</div>${this.actionMarkup(message.actions, locale)}${this.productMarkup(message.products, locale)}${this.statusMarkup(message.statusCards, locale)}${this.quickMarkup(message.quickReplies)}${this.feedbackMarkup(message, index, locale)}</div></article>`;
         })
         .join("");
       this.syncReplyLocale(lastLocale);
@@ -2293,7 +2319,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       }
     }
 
-    messageLocale(message, index) {
+    messageLocale(message, index, previousLocale) {
       if (this.getAttribute("conversation-localization") !== "true") return undefined;
       if (message.presentationLocale === "tr-TR" || message.presentationLocale === "en-US") {
         return message.presentationLocale;
@@ -2301,7 +2327,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       const previous = this.messages[index - 1];
       const fallback = storefrontLanguage(
         previous?.role === "user" ? previous.text : "",
-        this.config.locale,
+        previousLocale ?? this.config.locale,
       );
       return storefrontLanguage(message.text, fallback);
     }
@@ -2315,6 +2341,12 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
         messageLocale ? storefrontCategory(value, messageLocale) : value;
       const viewLabel = (product) => (!messageLocale && product.viewLabel) || labels.view;
       const addLabel = (product) => (!messageLocale && product.addLabel) || labels.add;
+      const offerLabel = (label) => {
+        const visible = storefrontOfferLabel(label, messageLocale);
+        return productPriceDisplay && hasMultiBuyCondition(visible)
+          ? visible
+          : `${labels.multiBuy} · ${visible}`;
+      };
       const exactTRY = productPriceDisplay && currency === "TRY" && /^tr(?:-|$)/i.test(locale);
       const money = new Intl.NumberFormat(
         locale,
@@ -2355,13 +2387,13 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
             : `<button type="button" class="recommendation-image product-image-link" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}" aria-label="${safe(`${product.name} ${viewLabel(product)}`)}" style="background-image:url('${safe(mediaUrl(product.imageUrl))}');background-position:${slotPosition[product.imageSlot] || "center"};background-size:${Number.isInteger(product.imageSlot) ? "400% 200%" : "cover"}"></button>`
         }
         ${summary && product.canAdd !== false && product.inStock !== false ? `<button type="button" class="product-add-trigger" data-cart-drawer-open="${safe(product.id)}" aria-label="${safe(`${product.name} ${addLabel(product)}`)}">＋</button>` : ""}
-        <div class="recommendation-copy"><small>${safe(categoryLabel(product.category))}</small><h3>${product.canView === false ? safe(product.name) : `<button type="button" class="product-title" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(product.name)}</button>`}</h3>${priceMarkup(product)}${product.multiBuyPromotion ? `<div class="multi-buy-promotion${productPriceDisplay ? " storefront-offer" : ""}" part="multi-buy-promotion"><span>${productPriceDisplay ? "" : `${safe(labels.multiBuy)} · `}${safe(storefrontOfferLabel(product.multiBuyPromotion.label, messageLocale))}</span> <strong>${offerMoney ? offerMoney.format(product.multiBuyPromotion.discountedPrice) : formatMoney(product.multiBuyPromotion.discountedPrice)}</strong></div>` : ""}<p>${safe(product.reason)}</p></div>
+        <div class="recommendation-copy"><small>${safe(categoryLabel(product.category))}</small><h3>${product.canView === false ? safe(product.name) : `<button type="button" class="product-title" data-view="${safe(product.slug)}" data-product-id="${safe(product.id)}">${safe(product.name)}</button>`}</h3>${priceMarkup(product)}${product.multiBuyPromotion ? `<div class="multi-buy-promotion${productPriceDisplay ? " storefront-offer" : ""}" part="multi-buy-promotion"><span>${safe(offerLabel(product.multiBuyPromotion.label))}</span> <strong>${offerMoney ? offerMoney.format(product.multiBuyPromotion.discountedPrice) : formatMoney(product.multiBuyPromotion.discountedPrice)}</strong></div>` : ""}<p>${safe(product.reason)}</p></div>
         ${
           !summary && (product.sizes?.length || product.colors?.length)
             ? `<div class="variants">
-          ${product.sizes?.length === 1 ? `<label><span>${safe(this.labels.size)}</span><output class="variant-locked">${safe(product.sizes[0])}</output></label>` : product.sizes?.length ? `<label><span>${safe(this.labels.size)}</span><select data-variant="size" data-product-id="${safe(product.id)}">${product.sizes.map((size) => `<option value="${safe(size)}"${size === product.selectedSize ? " selected" : ""}>${safe(size)}</option>`).join("")}</select></label>` : ""}
-          ${product.colors?.length === 1 ? `<label><span>${safe(this.labels.color)}</span><output class="variant-locked">${safe(product.colors[0])}</output></label>` : product.colors?.length ? (this.config.colorPicker === "swatches" ? `<label class="color-picker"><span>${safe(this.labels.color)} · <output class="swatch-value">${safe(product.selectedColor || product.colors[0])}</output></span><span class="color-swatches" role="group" aria-label="${safe(this.labels.color)}">${product.colors.map((color) => `<button type="button" data-color-value="${safe(color)}" data-product-id="${safe(product.id)}" aria-label="${safe(color)}" aria-pressed="${color === (product.selectedColor || product.colors[0])}" style="--swatch:${colorSwatch(color)}"></button>`).join("")}</span></label>` : `<label><span>${safe(this.labels.color)}</span><select data-variant="color" data-product-id="${safe(product.id)}">${product.colors.map((color) => `<option value="${safe(color)}"${color === product.selectedColor ? " selected" : ""}>${safe(color)}</option>`).join("")}</select></label>`) : ""}
-          ${this.config.showQuantity ? `<label><span>${safe(this.labels.quantity)}</span><select data-variant="quantity" data-product-id="${safe(product.id)}"><option>1</option><option>2</option><option>3</option></select></label>` : ""}
+          ${product.sizes?.length === 1 ? `<label><span>${safe(labels.size)}</span><output class="variant-locked">${safe(product.sizes[0])}</output></label>` : product.sizes?.length ? `<label><span>${safe(labels.size)}</span><select data-variant="size" data-product-id="${safe(product.id)}">${product.sizes.map((size) => `<option value="${safe(size)}"${size === product.selectedSize ? " selected" : ""}>${safe(size)}</option>`).join("")}</select></label>` : ""}
+          ${product.colors?.length === 1 ? `<label><span>${safe(labels.color)}</span><output class="variant-locked">${safe(product.colors[0])}</output></label>` : product.colors?.length ? (this.config.colorPicker === "swatches" ? `<label class="color-picker"><span>${safe(labels.color)} · <output class="swatch-value">${safe(product.selectedColor || product.colors[0])}</output></span><span class="color-swatches" role="group" aria-label="${safe(labels.color)}">${product.colors.map((color) => `<button type="button" data-color-value="${safe(color)}" data-product-id="${safe(product.id)}" aria-label="${safe(color)}" aria-pressed="${color === (product.selectedColor || product.colors[0])}" style="--swatch:${colorSwatch(color)}"></button>`).join("")}</span></label>` : `<label><span>${safe(labels.color)}</span><select data-variant="color" data-product-id="${safe(product.id)}">${product.colors.map((color) => `<option value="${safe(color)}"${color === product.selectedColor ? " selected" : ""}>${safe(color)}</option>`).join("")}</select></label>`) : ""}
+          ${this.config.showQuantity ? `<label><span>${safe(labels.quantity)}</span><select data-variant="quantity" data-product-id="${safe(product.id)}"><option>1</option><option>2</option><option>3</option></select></label>` : ""}
         </div>`
             : ""
         }
@@ -2386,9 +2418,13 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       return `<div class="status-cards">${cards.map((card) => `<article class="status-card" part="card status-card"><small>${safe(card.kind === "order_tracking" ? labels.shipping : labels.order)}</small><h3>${safe(card.title || card.order_number || card.id)}</h3><p>${safe(card.message || card.status || "")}</p>${card.tracking_code ? `<strong>${safe(card.tracking_code)}</strong>` : ""}${card.estimated_delivery ? `<time>${safe(card.estimated_delivery)}</time>` : ""}</article>`).join("")}</div>`;
     }
 
-    actionMarkup(actions = []) {
+    actionMarkup(actions = [], locale) {
+      const label = (action) =>
+        locale && action.localizeLabel
+          ? actionLabel(action.url, "", this.labelsFor(locale))
+          : action.label;
       return actions.length
-        ? `<div class="message-actions">${actions.map((action) => `<a part="action standalone-action" href="${safe(action.url)}" target="_blank" rel="noopener noreferrer" data-action-url="${safe(action.url)}">${safe(action.label)} <span aria-hidden="true">↗</span></a>`).join("")}</div>`
+        ? `<div class="message-actions">${actions.map((action) => `<a part="action standalone-action" href="${safe(action.url)}" target="_blank" rel="noopener noreferrer" data-action-url="${safe(action.url)}">${safe(label(action))} <span aria-hidden="true">↗</span></a>`).join("")}</div>`
         : "";
     }
 
