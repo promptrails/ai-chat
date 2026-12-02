@@ -2278,10 +2278,16 @@ import {
       for (const [selector, copy] of [
         [".offline", labels.offline],
         [".composer label", labels.message],
+        // The session-rating dialog is rendered once by renderShell and only
+        // revealed later, so its copy must follow the reply language too.
+        [".session-rating h2", labels.ratingTitle],
+        [".session-rating p", labels.ratingHint],
+        [".session-rating-skip", labels.ratingSkip],
       ]) {
         const node = select(selector);
         if (node) node.textContent = copy;
       }
+      select(".session-rating-options")?.setAttribute("aria-label", labels.ratingHint);
       for (const [selector, copy] of [
         [".launcher", labels.open],
         [".new-chat", labels.newChat],

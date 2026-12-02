@@ -412,6 +412,28 @@ describe("PromptRails ecommerce widget", () => {
     expect(closeListener).toHaveBeenCalledTimes(2);
   });
 
+  it("localizes the session-rating dialog when the reply language switches", () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("locale", "tr-TR");
+    widget.setAttribute("conversation-localization", "true");
+    widget.setAttribute("session-rating-enabled", "true");
+    document.body.appendChild(widget);
+    Object.defineProperty(widget, "configured", { value: true });
+    widget.messages = [
+      { role: "user", text: "Do you ship internationally?" },
+      { role: "assistant", text: "Yes, we ship worldwide.", presentationLocale: "en-US" },
+    ];
+    widget.paintMessages();
+
+    const rating = widget.shadowRoot.querySelector(".session-rating");
+    expect(rating.querySelector("h2").textContent).toBe("How was your chat experience?");
+    expect(rating.querySelector("p").textContent).toBe("Rate from 1 to 5");
+    expect(rating.querySelector(".session-rating-skip").textContent).toBe("Skip");
+    expect(rating.querySelector(".session-rating-options").getAttribute("aria-label")).toBe(
+      "Rate from 1 to 5",
+    );
+  });
+
   it("does not ask for a session rating without a completed assistant response", () => {
     const widget = document.createElement("promptrails-shop-assistant");
     widget.setAttribute("session-rating-enabled", "true");
