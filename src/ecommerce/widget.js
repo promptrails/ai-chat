@@ -782,7 +782,9 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
     }
 
     get labels() {
-      return this.labelsFor();
+      return this.labelsFor(
+        this.getAttribute("conversation-localization") === "true" ? this.replyLocale : undefined,
+      );
     }
 
     labelsFor(locale = this.config.locale) {
@@ -1038,6 +1040,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
           <footer part="footer"><span>✦</span> ${safe(labels.poweredBy)}${this.configured ? "" : ` · ${safe(labels.demo)}`}</footer>
         </section>`;
       this.applyThemeCss();
+      this.shellCopyLocale = undefined;
       this.paintMessages();
       if (this.cartDrawerProductId) this.renderCartDrawer();
       this.bind();
@@ -2217,17 +2220,59 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
       this.root
         .querySelector(".conversation")
         ?.classList.toggle("has-messages", this.messages.length > 0);
+      let lastLocale;
       target.innerHTML = this.messages
         .map((message, index) => {
           if (message.role === "user")
             return `<article class="message user"><p>${safe(message.text)}</p></article>`;
           const locale = this.messageLocale(message, index);
+          if (locale) lastLocale = locale;
           return `<article class="message assistant" part="message assistant-message"${locale ? ` lang="${safe(locale)}"` : ""}><span class="mini-avatar">${safe(this.config.assistantMark)}</span><div><div class="markdown">${renderChatMarkdown(message.text)}</div>${this.actionMarkup(message.actions)}${this.productMarkup(message.products, locale)}${this.statusMarkup(message.statusCards, locale)}${this.quickMarkup(message.quickReplies)}${this.feedbackMarkup(message, index, locale)}</div></article>`;
         })
         .join("");
+      this.syncReplyLocale(lastLocale);
       this.bind();
       this.scroll(this.messages.at(-1)?.role === "assistant" ? "message" : "bottom");
       this.announceRecommendations();
+    }
+
+    syncReplyLocale(locale) {
+      if (this.getAttribute("conversation-localization") !== "true") return;
+      this.replyLocale = locale ?? this.config.locale;
+      if (this.shellCopyLocale === this.replyLocale) return;
+      this.shellCopyLocale = this.replyLocale;
+      const labels = this.labels;
+      const select = (selector) => this.root.querySelector(selector);
+      // Preserve the dot and footer mark, and keep the fixed-language shell markup unchanged.
+      const online = select(".panel header small")?.lastChild;
+      if (online) online.nodeValue = ` ${labels.online}`;
+      const footer = select(".panel > footer")?.lastChild;
+      if (footer)
+        footer.nodeValue = ` ${labels.poweredBy}${this.configured ? "" : ` · ${labels.demo}`}`;
+      for (const [selector, copy] of [
+        [".offline", labels.offline],
+        [".composer label", labels.message],
+      ]) {
+        const node = select(selector);
+        if (node) node.textContent = copy;
+      }
+      for (const [selector, copy] of [
+        [".launcher", labels.open],
+        [".new-chat", labels.newChat],
+        [".close", labels.close],
+        [".composer button", labels.send],
+      ]) {
+        select(selector)?.setAttribute("aria-label", copy);
+      }
+      select(".new-chat")?.setAttribute("title", labels.newChat);
+      const placeholder = this.config.placeholder;
+      const generic = /^(?:Nasıl yardımcı olabilirim\?|Nasıl bir parça arıyorsunuz\?)$/i.test(
+        placeholder,
+      );
+      select(".composer textarea")?.setAttribute(
+        "placeholder",
+        generic && this.replyLocale.startsWith("en") ? "How can I help?" : placeholder,
+      );
     }
 
     // Fire promptrails:product-recommended once per product the assistant has
@@ -2249,7 +2294,7 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
     }
 
     messageLocale(message, index) {
-      if (!this.config.conversationLocalization) return undefined;
+      if (this.getAttribute("conversation-localization") !== "true") return undefined;
       if (message.presentationLocale === "tr-TR" || message.presentationLocale === "en-US") {
         return message.presentationLocale;
       }
@@ -2336,10 +2381,9 @@ import { storefrontCategory, storefrontLanguage, storefrontOfferLabel } from "./
     }
 
     statusMarkup(cards = [], locale) {
+      if (!cards.length) return "";
       const labels = this.labelsFor(locale);
-      return cards.length
-        ? `<div class="status-cards">${cards.map((card) => `<article class="status-card" part="card status-card"><small>${safe(card.kind === "order_tracking" ? labels.shipping : labels.order)}</small><h3>${safe(card.title || card.order_number || card.id)}</h3><p>${safe(card.message || card.status || "")}</p>${card.tracking_code ? `<strong>${safe(card.tracking_code)}</strong>` : ""}${card.estimated_delivery ? `<time>${safe(card.estimated_delivery)}</time>` : ""}</article>`).join("")}</div>`
-        : "";
+      return `<div class="status-cards">${cards.map((card) => `<article class="status-card" part="card status-card"><small>${safe(card.kind === "order_tracking" ? labels.shipping : labels.order)}</small><h3>${safe(card.title || card.order_number || card.id)}</h3><p>${safe(card.message || card.status || "")}</p>${card.tracking_code ? `<strong>${safe(card.tracking_code)}</strong>` : ""}${card.estimated_delivery ? `<time>${safe(card.estimated_delivery)}</time>` : ""}</article>`).join("")}</div>`;
     }
 
     actionMarkup(actions = []) {

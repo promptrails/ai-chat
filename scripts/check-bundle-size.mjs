@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 const limits = {
   "dist/widget.global.js": 190 * 1024,
   // Keep the dependency-free embed bounded, including the opt-in TR/EN copy table.
-  "dist/ecommerce.global.js": 98 * 1024,
+  "dist/ecommerce.global.js": 99 * 1024,
   "dist/styles.css": 40 * 1024,
 };
 

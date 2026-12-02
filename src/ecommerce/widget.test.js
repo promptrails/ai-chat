@@ -1377,6 +1377,13 @@ describe("PromptRails ecommerce widget", () => {
     expect(en.querySelector(".multi-buy-promotion span").textContent).toBe(
       "20% off when buying 2 or more",
     );
+    expect(widget.shadowRoot.querySelector(".composer label")?.textContent).toBe("Your message");
+    expect(widget.shadowRoot.querySelector(".composer textarea")?.placeholder).toBe(
+      "How can I help?",
+    );
+    expect(widget.shadowRoot.querySelector("footer")?.textContent).toContain(
+      "Powered by PromptRails",
+    );
   });
 
   it.each(["commerce", "summary"])(
