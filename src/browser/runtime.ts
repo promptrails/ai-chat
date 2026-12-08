@@ -6,6 +6,12 @@ const MAX_SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 const DEFAULT_VISITOR_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
 const MAX_VISITOR_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
 const TOKEN_REFRESH_SKEW_MS = 30_000;
+// While a run is in flight the server writes a `: ping` comment every 10 s, so a
+// reply stream that delivers no bytes for this long is stalled in transit, not
+// waiting on the agent. Production showed the run finished in 3 s while its
+// events reached the client ~30 s later in one burst; ending the stream here
+// lets the caller read the stored answer instead of waiting on the socket.
+const STREAM_IDLE_TIMEOUT_MS = 15_000;
 
 export type BrowserRuntimeEvent =
   | { type: "session.created" | "session.resumed" | "session.cleared"; sessionId?: string }
@@ -207,9 +213,22 @@ async function* readSSE(response: Response): AsyncGenerator<StreamEvent> {
   const decoder = new TextDecoder();
   let buffer = "";
 
+  const read = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Reject before cancelling: cancel() settles the pending read as done,
+        // which would otherwise win the race and end the turn as if complete.
+        reject(new BrowserChatError("The reply stream stopped responding.", 0));
+        reader.cancel().catch(() => {});
+      }, STREAM_IDLE_TIMEOUT_MS);
+    });
+    return Promise.race([reader.read(), stalled]).finally(() => clearTimeout(timer));
+  };
+
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await read();
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
       const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() || "";
