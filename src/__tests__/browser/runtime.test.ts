@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BrowserChatError, createBrowserChatRuntime } from "../../browser";
 
 const SESSION_ID = "3E0A8svdnmVo1k9u7lfsNGyCFmg";
@@ -214,6 +214,91 @@ describe("browser chat runtime", () => {
       status: 0,
       retryable: true,
     } satisfies Partial<BrowserChatError>);
+  });
+
+  describe("a reply stream that goes quiet", () => {
+    const encoder = new TextEncoder();
+    // A stream whose bytes the test pushes by hand, like a socket that can stall.
+    const liveStream = () => {
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const cancelled = vi.fn();
+      const body = new ReadableStream<Uint8Array>({
+        start: (c) => {
+          controller = c;
+        },
+        cancel: cancelled,
+      });
+      return {
+        response: new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+        push: (text: string) => controller.enqueue(encoder.encode(text)),
+        close: () => controller.close(),
+        cancelled,
+      };
+    };
+    const serve = (response: Response) =>
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith("/token"))
+          return json({ data: { access_token: "token", expires_in: 900 } });
+        if (url.endsWith("/sessions")) {
+          return json({ data: { id: SESSION_ID, resume_token: RESUME_TOKEN } });
+        }
+        return response;
+      });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("ends a stream with no bytes for 15 s as a retryable error and cancels it", async () => {
+      const live = liveStream();
+      serve(live.response);
+      const runtime = createBrowserChatRuntime({ apiKey: "browser", agentId: "agent" });
+      const events: string[] = [];
+      const reading = (async () => {
+        for await (const event of runtime.sendMessageStream({ content: "taba ceket" })) {
+          events.push(event.type);
+        }
+      })();
+      const outcome = reading.then(
+        () => null,
+        (error: BrowserChatError) => error,
+      );
+
+      live.push('event: execution\ndata: {"execution_id":"exec-1"}\n\n');
+      live.push('event: tool_end\ndata: {"tool_name":"list_products"}\n\n');
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(await Promise.race([outcome, Promise.resolve("pending")])).toBe("pending");
+
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await outcome).toMatchObject({ status: 0, retryable: true });
+      expect(events).toContain("execution");
+      expect(live.cancelled).toHaveBeenCalled();
+    });
+
+    it("keeps a stream that only sends heartbeats open until it finishes", async () => {
+      const live = liveStream();
+      serve(live.response);
+      const runtime = createBrowserChatRuntime({ apiKey: "browser", agentId: "agent" });
+      const reading = collect(runtime.sendMessageStream({ content: "taba ceket" }));
+
+      live.push('event: execution\ndata: {"execution_id":"exec-1"}\n\n');
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        live.push(": ping\n\n");
+      }
+      live.push('event: done\ndata: {"output":{"message":"ok"}}\n\n');
+      live.close();
+
+      const events = await reading;
+      expect(events.map((event) => event.type)).toEqual(["execution", "done"]);
+      expect(live.cancelled).not.toHaveBeenCalled();
+    });
   });
 
   it("reads the last page for the newest turn and the first page for restore", async () => {
