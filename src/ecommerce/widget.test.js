@@ -80,6 +80,43 @@ describe("PromptRails ecommerce widget", () => {
     ).toContain('"version":"2026-08"');
   });
 
+  it("keeps quick prompts out of the panel until the legal notice is accepted", () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("workspace-id", "consent-workspace");
+    widget.setAttribute("agent-id", "consent-agent");
+    widget.setAttribute("legal-notice", "Sohbeti başlatmak için {{link}} okuyup kabul edin.");
+    widget.setAttribute("legal-url", "https://shop.example.com/privacy");
+    widget.setAttribute("legal-link-label", "Aydınlatma Metni'ni");
+    widget.setAttribute("quick-prompts", '["Kadın","Erkek"]');
+    document.body.appendChild(widget);
+    const root = widget.shadowRoot;
+
+    expect(root?.querySelector(".quick.initial")).toBeNull();
+    expect(root?.querySelector(".composer")).toBeNull();
+    expect(root?.querySelector(".legal-consent a")?.getAttribute("href")).toBe(
+      "https://shop.example.com/privacy",
+    );
+
+    root?.querySelector(".accept-legal")?.click();
+
+    expect(root?.querySelectorAll(".quick.initial button")).toHaveLength(2);
+    expect(root?.querySelector(".composer textarea")).not.toBeNull();
+  });
+
+  it("does not send a message before the legal notice is accepted", async () => {
+    const widget = document.createElement("promptrails-shop-assistant");
+    widget.setAttribute("legal-notice", "Sohbeti başlatmak için {{link}} okuyup kabul edin.");
+    widget.setAttribute("legal-url", "https://shop.example.com/privacy");
+    document.body.appendChild(widget);
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockClear();
+
+    await widget.send("Kadın");
+
+    expect(widget.messages).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("can show a passive legal notice without blocking the composer", () => {
     const widget = document.createElement("promptrails-shop-assistant");
     widget.setAttribute("legal-notice", "Devam ederek {{link}} okuduğunu onaylıyorsun.");
